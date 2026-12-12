@@ -1,0 +1,15 @@
+numpy
+scipy
+pandas
+scikit-learn
+pillow
+pyyaml
+opencv-python-headless
+transformers
+uniface==1.5.3        # RetinaFace (MobileNetV2) face detector; pulls in onnxruntime
+matplotlib
+streamlit
+pytest
+# torch must be installed separately (see README) so you can pick CPU or CUDA.
+# Optional, only for the aesthetic-quality criterion: pyiqa
+waitress

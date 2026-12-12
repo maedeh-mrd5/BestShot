@@ -1,0 +1,102 @@
+seed: 42
+
+paths:
+  cache_dir: cache
+  output_dir: outputs
+
+# ---------------------------------------------------------------- features (step 2)
+features:
+  extractor: beit              # beit | dinov2 | clip | phash
+  image_size: 224              # must be a multiple of 16 for BEiT (14 for DINOv2)
+  batch_size: 8                # BEiT-Large is big; 8 is safe on a 16 GB T4
+  num_workers: 0               # 0 is the safe choice inside the Flask server
+  beit:
+    name: beit_large_p16_224
+    hf_model_id: microsoft/beit-large-patch16-224
+  dinov2:
+    name: dinov2_vits14
+    hf_model_id: facebook/dinov2-small
+  clip:
+    name: clip_vitb32
+    hf_model_id: openai/clip-vit-base-patch32
+  phash:
+    name: phash64
+
+# ---------------------------------------------------------------- grouping (step 3)
+# CLI default = the web grouping: BEiT-L + Agglomerative (Average linkage) + Absorb.
+grouping:
+  use_time_window: true
+  time_gap_seconds: 60         # a gap longer than this between two shots starts a new time window
+  min_timestamp_fraction: 0.5  # web UI: time windows are used only if at least this share of photos has a capture time
+  linkage: average
+  distance_threshold: 0.4      # cosine distance used by the clustering (same default as phase 1)
+  absorb:                      # "+Absorb": merge tiny clusters into a close larger cluster
+    enabled: true
+    max_size: 2                # clusters with at most this many images are "small"
+    distance_threshold: 0.74   # a small cluster is absorbed if its nearest large cluster is this close
+
+tuning:
+  val_ratio: 0.5
+  time_gap_options: [30, 60, 120]      # the no-time baseline is always included
+  thresholds: {start: 0.05, stop: 0.80, step: 0.025}
+
+# ---------------------------------------------------------------- quality (step 4)
+quality:
+  analysis_max_side: 1024      # images are downscaled to this size before measuring
+  faces:
+    enabled: true              # needs `pip install uniface==1.5.3 transformers torch`
+    max_faces: 6               # at most this many faces (the largest ones) are analysed per image
+    fp16: true                 # GPU only: run CLIP and the eye ViT in half precision (about 2x faster, same decisions)
+    detector:                  # face detection: RetinaFace, MobileNetV2 backbone (via the uniface package)
+      min_confidence: 0.5
+      nms_threshold: 0.4
+      min_face_px: 24          # faces whose box is smaller than this (pixels, analysed image) are ignored
+    smile:                     # smile detection: CLIP ViT-B/32, zero-shot (text prompts, see smile_clip.py)
+      hf_model_id: openai/clip-vit-base-patch32
+      face_pad: 0.25           # the face crop is the box enlarged by this fraction on every side
+      batch_size: 64           # face crops per GPU call (the crops of many photos are batched together)
+    eye_state:                 # open/closed eyes: ViT-base classifier run on one crop per eye
+      hf_model_id: dima806/closed_eyes_image_detection
+      crop_scale: 0.8          # eye crop side = crop_scale x distance between the eyes
+      min_eye_distance_px: 14  # eyes closer than this (face too small) are not judged
+      max_yaw_ratio: 0.6       # head turned further than this (nose offset / eye distance) -> eyes not judged
+      batch_size: 64           # eye crops per GPU call
+  sharpness:
+    face_crop_size: 160        # face crops are resized to this size before the Laplacian
+    face_pad: 0.15
+  exposure:
+    target_mean: 125
+    tolerance: 90
+    clip_limit: 0.15
+    contrast_ref: 50
+  eyes:
+    closed_prob: 0.2           # mean P(open) of a face's eyes at or below this = surely closed (score 0)
+    open_prob: 0.8             # ... at or above this = surely open (score 1)
+  aesthetic:
+    enabled: false             # needs `pip install pyiqa`
+    metric: clipiqa
+
+# ---------------------------------------------------------------- ranking (step 5)
+ranking:
+  weights:                     # initial hand-set values; replace via scripts/fit_weights.py
+    sharpness: 0.20
+    face_sharpness: 0.20
+    exposure: 0.15
+    eyes: 0.30
+    expression: 0.05
+    aesthetic: 0.10
+  min_coverage: 0.5            # a criterion is used in a group only if >= 50% of images have it
+  min_spread: 0.02             # min-max normalization is skipped if values differ less than this
+  eyes_closed_threshold: 0.30  # eyes score below this raises the 'eyes_closed' flag
+  eyes_closed_penalty: 1.0     # subtracted from total when flagged (unless every image is flagged)
+  top_k: 3
+
+# ---------------------------------------------------------------- web UI grouping
+# The web page groups the photos with BEiT-Large features + Agglomerative clustering (Average linkage) + Absorb.
+modes:
+  default:
+    label: "دسته‌بندی"
+    extractor: beit            # BEiT-Large
+    linkage: average
+    distance_threshold: 0.4    # the slider default; the slider changes this value
+    absorb: {enabled: true, max_size: 2, distance_threshold: 0.74}
